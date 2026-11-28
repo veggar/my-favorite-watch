@@ -187,7 +187,7 @@ cp .env.example .env
 | `SERVICE_OPERATOR` | ✅(공개 전) | (빈 값) | `/privacy`, `/terms`에 표시할 운영 주체명. 개인정보이므로 코드에 하드코딩하지 않는다. 미설정 시 화면에 "[운영 주체 미설정]"이 노출된다 |
 | `PRIVACY_CONTACT_EMAIL` | ✅(공개 전) | (빈 값) | `/privacy`, `/terms`에 표시할 문의 이메일 |
 | `SERVICE_URL` | ✅(공개 전) | `PUBLIC_BASE_URL` | `/privacy`, `/terms`에 표시할 서비스 주소 |
-| `POLICY_EFFECTIVE_DATE` | ✅(공개 전) | (빈 값) | `/privacy`, `/terms`의 시행일 |
+| `POLICY_EFFECTIVE_DATE` | ✅(공개 전) | (빈 값) | `/privacy`, `/terms`의 시행일. 현재 본문은 `2026-11-28` 개정(`services/site_info.py` `POLICY_CONTENT_DATE`). `deploy.sh`는 이 값이 본문 개정일보다 이르거나 보관된 이전 버전 날짜 이하이면 배포를 멈춘다. 배포 명령 앞에 `POLICY_EFFECTIVE_DATE=2026-11-28 bash scripts/deploy.sh`처럼 지정하면 `.env`보다 우선한다(다음 배포에서 옛 값으로 돌아가지 않도록 `.env`도 맞춘다) |
 | `COLOR_WORLD_APP_CAMPAIGN_ID` | | (빈 값) | 로그인 화면 "컬러로 세계여행 테스트 참여" 버튼의 campaign ID(9.2). 없거나 형식이 틀리면 버튼 숨김. 재빌드 없이 Cloud Run 설정으로 변경 가능 |
 
 `FLASK_SECRET_KEY` 생성:

@@ -53,6 +53,17 @@ def list_versions(doc_type: str) -> list[str]:
     return sorted(slugs, reverse=True)
 
 
+def latest_archived_date() -> str | None:
+    """두 문서의 스냅샷 파일명 앞 10자리(YYYY-MM-DD) 중 가장 늦은 날짜."""
+    dates = [
+        slug[:10]
+        for doc_type in DOC_TYPES
+        for slug in list_versions(doc_type)
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", slug[:10])
+    ]
+    return max(dates) if dates else None
+
+
 def read_version(doc_type: str, slug: str) -> str | None:
     """스냅샷 HTML 원문을 읽는다. 없거나 경로가 안전하지 않으면 None."""
     directory = _dir_for(doc_type)

@@ -29,9 +29,17 @@ if [ ! -f "$PROJECT_ROOT/.env" ]; then
   exit 1
 fi
 
+# 방침·약관 시행일은 배포 명령에서 지정한 값이 .env 보다 우선한다.
+#   POLICY_EFFECTIVE_DATE=2026-11-28 bash scripts/deploy.sh
+_POLICY_EFFECTIVE_DATE_OVERRIDE="${POLICY_EFFECTIVE_DATE:-}"
+
 set -o allexport
 source "$PROJECT_ROOT/.env"
 set +o allexport
+
+if [ -n "$_POLICY_EFFECTIVE_DATE_OVERRIDE" ]; then
+  POLICY_EFFECTIVE_DATE="$_POLICY_EFFECTIVE_DATE_OVERRIDE"
+fi
 
 # 필수 환경변수 확인
 REQUIRED_VARS=(GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET FLASK_SECRET_KEY REDIRECT_URI)
@@ -83,6 +91,22 @@ if [ ${#MISSING_POLICY[@]} -gt 0 ]; then
   echo ""
 fi
 
+# 시행일이 현재 방침·약관 본문과 맞는지 확인한다 (services/site_info.py
+# POLICY_CONTENT_DATE, legal_history/ 스냅샷). 맞지 않으면 배포를 멈춘다 —
+# 새 본문을 예전 시행일로 게시하지 않기 위해서다.
+if ! POLICY_DATE_PROBLEM="$(cd "$PROJECT_ROOT" && POLICY_EFFECTIVE_DATE="$POLICY_EFFECTIVE_DATE" python3 -c '
+import os, sys
+from services.site_info import effective_date_problem
+problem = effective_date_problem(os.environ.get("POLICY_EFFECTIVE_DATE"))
+if problem:
+    print(problem)
+    sys.exit(1)
+')"; then
+  echo "❌ 방침·약관 시행일 확인 실패: ${POLICY_DATE_PROBLEM}"
+  echo "   예: POLICY_EFFECTIVE_DATE=2026-11-28 bash scripts/deploy.sh (또는 .env 수정)"
+  exit 1
+fi
+
 # Google Picker 설정 (task-2026-08-004)
 # 미설정이어도 배포는 가능하다 — /connect 에서 'Drive에서 선택' 탭이 숨겨지고
 # URL 연결·새 시트 생성만 제공된다. 단, 키를 넣을 때는 반드시
@@ -126,6 +150,7 @@ echo "   REDIRECT_URI(로컬): $REDIRECT_URI"
 echo "   REDIRECT_URI(배포): $DEPLOY_REDIRECT_URI"
 echo "   HMAC 시크릿: ${USER_KEY_SECRET_NAME}:latest (Secret Manager)"
 echo "   테스트 참여 campaign: ${CAMPAIGN_STATE}"
+echo "   방침·약관 시행일: ${POLICY_EFFECTIVE_DATE}"
 echo ""
 
 cd "$PROJECT_ROOT"

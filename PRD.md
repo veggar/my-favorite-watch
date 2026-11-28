@@ -295,6 +295,12 @@
   `POLICY_EFFECTIVE_DATE` 환경 변수로 주입한다(`services/site_info.py`).
   미설정 시 화면에 "[운영 주체 미설정]" 등 자리표시자와 경고 배너가 노출되고,
   설정 화면과 `scripts/deploy.sh` 배포 전 출력에도 경고가 표시된다.
+- 현재 본문의 개정일은 `services/site_info.py`의 `POLICY_CONTENT_DATE`
+  (2026-11-28)이다. `scripts/deploy.sh`는 `POLICY_EFFECTIVE_DATE`가 이 값보다
+  이르거나 `legal_history/` 스냅샷 날짜 이하이면 배포를 멈춘다. 배포 명령에서
+  `POLICY_EFFECTIVE_DATE=... bash scripts/deploy.sh`로 지정한 값이 `.env`보다
+  우선한다. `/privacy` 상단에는 개정 "변경 요약", `/terms` 상단에는 한 줄 안내를
+  둔다(본문을 바꿀 때 함께 갱신).
 - 위 4개 환경 변수를 채우는 것과 별개로, 두 초안 문서의 "배포 전 필수 확인"
   체크리스트(운영 주체 소재지, 준거법 공식 확정, 수탁자 정확한 법인명, 국외
   이전 국가, 법률 전문가 최종 검토 등)가 남아 있는 동안에는 실제 서비스로
