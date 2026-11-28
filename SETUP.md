@@ -99,6 +99,12 @@ firebase hosting:sites:create "$SITE_ID" --project="$PROJECT_ID"
    python3 scripts/archive_policy_snapshot.py both
    ```
 
+   스냅샷은 `legal_history/{privacy,terms}/{시행일}.html`에 저장되며 운영
+   이미지에 포함된다(예전 위치 `docs/legal/history/`는 `.gcloudignore`의
+   `docs/` 규칙 때문에 배포되지 않았다 — 2026-11-28 M7). 같은 시행일 스냅샷이
+   이미 있으면 `--slug 2026-08-20_v2`처럼 파일명만 따로 지정한다. 콘텐츠를
+   바꾼 뒤에는 배포 전에 `POLICY_EFFECTIVE_DATE`를 새 시행일로 바꾼다.
+
 ### 3.2 클라이언트 ID
 
 1. **API 및 서비스 → 사용자 인증 정보 → OAuth 클라이언트 ID 만들기**

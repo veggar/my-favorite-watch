@@ -35,10 +35,10 @@ My Favorite Watch 운영자(이하 "운영자")는 이용자의 개인정보를 
 | 구분 | 처리 항목 | 처리 목적 | 보유기간 |
 |---|---|---|---|
 | Google 로그인 | Google OIDC `sub`, 이메일, 이름, 프로필 이미지 | 본인 확인, 로그인 화면 및 설정 화면의 계정 정보 표시 | 표시 정보는 서버 세션에서 마지막 사용 후 최대 90일. 인증 신선도가 12시간을 넘은 뒤 다음 요청이 발생하면 제거 |
-| 내부 사용자 식별 | 검증된 Google `sub`에 서버 비밀키 HMAC을 적용한 `user_key`, 키 버전 | 계정별 시트 설정 분리, 여러 기기에서 동일 계정 확인 | 시트 연결 설정 삭제 또는 이용자 삭제 요청 시까지 |
+| 내부 사용자 식별 | 검증된 Google `sub`에 서버 비밀키 HMAC을 적용한 `user_key`, 키 버전 | 계정별 시트 설정 분리, 여러 기기에서 동일 계정 확인 | "서비스 연결 해제 및 내 데이터 삭제" 실행 또는 이용자 삭제 요청 시까지. 시트 연결 해제만으로는 삭제되지 않음 |
 | OAuth 인증 | access token, refresh token, 토큰 만료 시각, 인증 시각 | Google Sheets·Drive API 접근, 로그인 자동 복원 | access token과 서버 세션은 마지막 사용 후 최대 90일, refresh token이 포함된 기기 세션은 마지막 사용 후 최대 90일. 로그아웃 시 대상 세션을 즉시 삭제 |
 | 기기·서버 세션 | 임의 `device_id`, 임의 session ID의 SHA-256 문서 키, OAuth state, PKCE verifier, CSRF 값 | 로그인 유지, OAuth·CSRF 요청 검증, 기기별·전체 로그아웃 | 쿠키와 Firestore 세션 문서는 마지막 사용 후 최대 90일. OAuth·CSRF 임시 값은 해당 요청 완료 또는 세션 종료 시까지 |
-| 시트 연결 정보 | Google Sheet ID, 문서명, 워크시트명 | 이용자가 선택한 Google Sheet 연결과 자동 복원 | 시트 연결 해제 또는 이용자 삭제 요청 시까지 |
+| 시트 연결 정보 | Google Sheet ID, 문서명, 워크시트명 | 이용자가 선택한 Google Sheet 연결과 자동 복원 | 시트 연결 해제 시 시트 정보는 비워지며, 사용자 식별 문서(내부 키·생성 시각)는 "서비스 연결 해제 및 내 데이터 삭제" 실행 또는 이용자 삭제 요청 시까지 보관 |
 | 작품 기록 | 제목, 원제, 장르, 분류, 관람 여부·날짜, 개인·공식 평점, 후기, 줄거리, TMDb 링크, 등록·수정·삭제 시각 | 이용자 본인의 영상 작품 기록 조회·등록·수정·삭제·복구 | 운영자 서버에 영구 저장하지 않고 이용자 본인의 Google Sheet에 저장. 삭제 시에도 `삭제` 워크시트로 이동하므로 완전 삭제는 이용자가 Google Sheet에서 직접 수행 |
 | 파일 가져오기 | 이용자가 업로드한 CSV·Excel 내용과 파싱 결과 | 미리보기와 Google Sheet 일괄 등록 | 서버 측 단기 저장소(Firestore `csv_import_staging`, 로컬 폴백 시 프로세스 메모리)에 최대 30분 보관하며, 등록 완료 시 즉시 삭제한다. 등록하지 않고 이탈해도 TTL로 만료된다 |
 | TMDb 보강 상태 | 작품 item ID, 처리 상태, 만료 시각 | 여러 서버 인스턴스에서 TMDb 검색 진행률 공유 | 작업 완료 후 TTL 삭제 대상. 실제 TTL 정책 `ACTIVE` 여부를 배포 전 확인 |
@@ -55,15 +55,24 @@ My Favorite Watch 운영자(이하 "운영자")는 이용자의 개인정보를 
 - `drive.file` 권한은 이용자가 Google Picker에서 직접 선택하거나 서비스가
   생성한 파일에만 적용됩니다. 서비스는 이용자의 Google Drive 전체 파일
   목록이나 메타데이터를 조회하지 않습니다.
-- 이메일·이름·프로필 이미지는 로그인한 이용자에게 계정을 표시하기 위해 사용하며,
-  Firestore `users` 또는 `device_sessions` 컬렉션에는 저장하지 않습니다.
+- 이메일·이름·프로필 이미지는 로그인한 이용자에게 계정을 표시하기 위해 서버
+  세션(`server_sessions`)에 보관하며, 인증 후 12시간이 지난 뒤 다음 요청 시
+  삭제됩니다. 다시 접속하지 않으면 서버 세션 문서와 함께 마지막 사용 후 최대
+  90일 뒤 삭제됩니다. 장기 저장소(`users`·`device_sessions`)에는 원문으로
+  저장하지 않습니다. (2026-11-28 정정: 예전 화면 문구 "서버 저장소에 원문으로
+  저장하지 않습니다"는 `server_sessions.user.email` 저장과 맞지 않았다)
 - Google Sheet 내용은 이용자가 요청한 조회·등록·수정·삭제·복구 기능을 수행할
   때만 접근합니다.
 - Google API에서 받은 정보를 광고, 신용평가, 데이터 판매 또는 사람에 의한
   일반적 열람 목적으로 사용하지 않습니다.
-- Google API 정보의 이용은
-  [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy)와
-  [Google OAuth 2.0 정책](https://developers.google.com/identity/protocols/oauth2/policies)을 준수해야 합니다.
+- (Limited Use, 2026-11-28) My Favorite Watch가 Google Workspace API(Google
+  Sheets 등)로부터 받은 정보의 이용은 Limited Use 요구사항을 포함한
+  [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy) 및
+  [Google Workspace API User Data and Developer Policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)를
+  준수합니다. Google API로 받은 정보를 AI·머신러닝 모델 학습에 사용하지
+  않으며, 보안·법령 준수 목적 또는 이용자의 명시적 동의가 있는 경우를
+  제외하고 운영자가 열람하지 않습니다.
+- OAuth 토큰의 보관·철회는 [Google OAuth 2.0 정책](https://developers.google.com/identity/protocols/oauth2/policies)을 따릅니다.
 
 ## 4. 개인정보의 제3자 제공
 
@@ -113,8 +122,19 @@ Google OAuth·API 및 Google Cloud 서비스는 국외 사업자가 제공하며
   작품 기록이 삭제되지는 않습니다.
 - 시트 연결 해제는 `users/{user_key}`의 시트 연결 값을 비우지만 Google Sheet
   원본은 삭제하지 않습니다.
-- 서비스에 저장된 사용자 설정의 완전 삭제는 아래 문의처로 요청해야 합니다.
-  계정 삭제 기능이 구현되면 이 문구와 실제 동작을 함께 갱신합니다.
+- 설정 화면의 "서비스 연결 해제 및 내 데이터 삭제"(`POST /account/delete`)를
+  사용하면 운영자 서버에 저장된 사용자 설정·기기 세션·서버 세션(레거시
+  `sessions` 중 같은 `user_key` 또는 검증된 로그인 이메일과 정확히 일치하는
+  문서 포함)이 삭제되고, Google에 서비스 접근 권한 철회(revoke)를 요청합니다.
+  같은 계정의 모든 기기에서 로그아웃됩니다. Google 시트의 작품 기록은 삭제되지
+  않습니다. 가져오기 임시 데이터(최대 30분)와 TMDb 진행 상태(최대 24시간)는
+  보존기간이 지나면 자동 삭제되며, 접속 기록은 호스팅 서비스의 로그 보존
+  설정(현재 `_Default` 30일, `_Required` 400일)에 따릅니다.
+- 로그아웃과 시트 연결 해제는 Google에 권한 철회를 요청하지 않습니다(revoke는
+  같은 계정의 모든 기기 연결을 끊기 때문).
+- Google 계정에서 권한을 철회하면, 해당 기기의 다음 접속에서 `invalid_grant`를
+  확인하는 즉시 그 기기 세션을 삭제합니다. 접속이 없으면 최대 90일 뒤 TTL로
+  삭제되고, 시트 연결 설정은 삭제 기능 실행 또는 삭제 요청 시까지 보관됩니다.
 - Google Sheet의 작품 기록과 `삭제` 워크시트는 이용자가 Google Sheets에서 직접
   삭제할 수 있습니다.
 - Google 계정의 서비스 연결 페이지에서 접근 권한을 철회할 수 있습니다.
@@ -130,6 +150,8 @@ Google OAuth·API 및 Google Cloud 서비스는 국외 사업자가 제공하며
 - 시트 연결정보: 설정 화면의 "시트 연결 해제" 사용
 - 현재 기기 세션: "이 기기에서 로그아웃" 사용
 - 모든 기기 세션: "모든 기기에서 로그아웃" 사용
+- 운영자 서버 저장정보 전체 삭제와 Google 연결 해제: 설정 화면의 "서비스 연결
+  해제 및 내 데이터 삭제" 사용
 - 그 밖의 서버 저장정보 삭제: [운영자 문의 이메일 입력 필요]로 요청
 
 **운영자 결정(2026-08-20)**: 서비스는 별도의 연령 제한을 두지 않으며,

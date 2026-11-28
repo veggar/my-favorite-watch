@@ -1,6 +1,6 @@
 # My Favorite Watch — 구글 시트 기반 영상 작품 기록 관리 앱 기능 정의서
 
-> 마지막 업데이트: 2026-08-20
+> 마지막 업데이트: 2026-11-28
 
 ---
 
@@ -88,8 +88,13 @@
   파일에만 접근하는 파일 단위(비민감) 범위다. Drive 전체 메타데이터를 읽는
   `drive.metadata.readonly`는 요청하지 않는다 (task-2026-08-004).
 - OAuth 동의 범위 구성에는 `scope_version`(현재 2)을 두고 기기 세션 문서에
-  함께 저장한다. 구버전 범위로 발급된 refresh token은 삭제하지 않되 자동
-  복원을 중단하고, 사용자가 새 범위로 1회 재동의하도록 유도한다.
+  함께 저장한다. 구버전 범위로 발급된 refresh token은 자동 복원 단계(재동의
+  **전**)에서 Google에 revoke를 요청한 뒤 로컬에서 삭제하고, 사용자를 새 범위
+  재동의로 보낸다(2026-11-28 M6). 같은 계정에 새 범위 토큰이 이미 있거나
+  확인할 수 없으면(user_key 없는 레거시 문서) revoke는 하지 않고 로컬 삭제만
+  한다 — revoke는 프로젝트 grant 전체를 철회해 새 토큰까지 끊기 때문이다.
+  revoke가 일시 실패하면 문서를 남겨 다음 접속에서 다시 시도한다. 로그인
+  콜백(새 토큰 발급 뒤)에서는 revoke하지 않는다.
 - 재동의 요청 시 `include_granted_scopes=false`로 두어 이전에 승인한
   제한 범위가 새 토큰에 다시 포함되지 않게 한다.
 
@@ -170,7 +175,35 @@
 - 기기 로그아웃(`/logout`)은 해당 기기의 `device_sessions`와 현재
   `server_sessions` 문서를 삭제한다. 전체 로그아웃(`/logout-all`)은 같은
   `user_key`의 모든 기기·서버 세션 문서를 삭제해 다음 요청부터 즉시
-  재인증을 요구한다.
+  재인증을 요구한다. 두 로그아웃 모두 Google revoke는 하지 않는다.
+- **서비스 연결 해제 및 내 데이터 삭제**(`POST /account/delete`, 2026-11-28
+  M3·M4): 설정 화면(및 시트 미연결 상태의 `/connect`)의 버튼 하나와 확인
+  모달로 실행한다. 처리 순서는 `services/account_deletion.py`를 따른다.
+  1. 대상 조회: 같은 `user_key`의 `device_sessions`·레거시 `sessions`, 검증된
+     로그인 이메일과 정확히 일치하는 레거시 이메일 문서, `users/{user_key}`
+  2. `POST https://oauth2.googleapis.com/revoke` (현재 기기 refresh token 우선,
+     하나라도 200이면 중단). 200 → `done`, 400 → `unknown`(사용 불가일 뿐 철회
+     증명 아님), 네트워크·5xx·429 → `retry`, 토큰 없음 → `unknown`.
+     `retry`이면 **아무것도 지우지 않고** 설정 화면에서 다시 시도하게 한다.
+  3. 로컬 삭제(레거시 → 기기 세션 → 서버 세션 → 사용자 문서) 후 컬렉션별
+     재조회로 0건을 확인해야 `done`. 남으면 한 번 더 지우고, 그래도 남으면
+     `retry`로 보고한다.
+  4. `csv_import_staging`(30분)·`tmdb_jobs`(24시간)는 user_key로 찾을 수 없어
+     TTL에 맡긴다. 이용자 Google Sheet는 건드리지 않는다.
+  5. 결과 문구: 전부 완료 "삭제와 연결 해제가 완료되었습니다." / revoke
+     `unknown` "서버 데이터는 삭제되었습니다. Google 계정의 연결 상태를 확인하지
+     못했으니 …" / 로컬 `retry` "일부 처리가 지연되고 있습니다 …"
+- **refresh 실패(M5)**: `invalid_grant`이면 그 기기의 `device_sessions`(와 같은
+  ID의 레거시 문서)를 즉시 삭제하고 세션의 인증 계층을 비운 뒤
+  `/login?e=AUTH_REVOKED`("Google 연결이 해제되었습니다. 다시 로그인해 주세요")로
+  보낸다. JSON 요청은 401. 그 밖의 refresh 실패는 기기 문서를 지우지 않고
+  `AUTH_REFRESH`로 보낸다. 목록 화면 오류를 목록 화면으로 되돌리던 리디렉션
+  루프는 오류 화면(`templates/error.html`)으로 바꿨다.
+- **재생성 방지(O1)**: 요청 처리 중의 쓰기는 "문서가 있을 때만 갱신"이다
+  (`server_sessions` 저장, `touch_device_session`, `update_refresh_token`,
+  `clear_user_sheet`는 Firestore `update()` 전제 조건). 새 문서는 로그인
+  콜백(세션 ID 재발급)과, 같은 계정의 `device_sessions` 문서가 살아 있는
+  경우(자동 복원·시트 연결)에만 만든다. 툼스톤 문서는 두지 않는다.
 - 같은 브라우저에서 계정을 전환하면 `user_key`가 달라지므로 이전 계정의
   시트가 노출되지 않는다. 기기 문서의 `user_key`가 바뀌면 이전 계정의
   refresh token을 먼저 제거한다.
@@ -588,6 +621,7 @@
 | 시트 연결 해제 | 세션과 `users/{user_key}` 문서의 시트 정보 초기화 (시트 데이터 삭제 없음) |
 | 이 기기에서 로그아웃 | 현재 기기 세션만 삭제. 다른 기기의 로그인은 유지된다 |
 | 모든 기기에서 로그아웃 | 같은 계정의 모든 기기·서버 세션 삭제 (`/logout-all`) |
+| 서비스 연결 해제 및 내 데이터 삭제 | Google revoke 요청 + 서버 저장정보(사용자 설정·기기·서버·레거시 세션) 삭제, 모든 기기 로그아웃. Google Sheet 원본은 유지 (`/account/delete`) |
 
 ---
 
@@ -662,6 +696,8 @@
 | Picker 팝업 차단 | 팝업 허용 안내 + URL 직접 연결 유도 |
 | Picker 계정 불일치 (선택 계정 ≠ 로그인 계정) | 서버 재검증에서 403 → "시트 접근 권한이 없습니다" + 재선택/URL 연결 안내 |
 | Picker 설정 누락·스크립트 로드 실패 | "Drive에서 선택" 비활성, URL 직접 연결·새 시트 생성 탭으로 유도 |
+| refresh `invalid_grant` (외부 철회·토큰 폐기) | 기기 세션 삭제 → 로그인 화면 "Google 연결이 해제되었습니다. 다시 로그인해 주세요" (JSON 401) |
+| 계정 삭제 중 revoke 일시 실패 | 아무것도 지우지 않고 설정 화면에 "일부 처리가 지연되고 있습니다 …" + 같은 버튼으로 재시도 |
 
 ---
 
@@ -748,6 +784,7 @@ services/
   import_plan.py            # 가져오기 전 추가·중복 건수 계산 (P2-4)
   site_info.py              # 방침·약관 운영 주체 정보 (환경 변수 주입, P0-4)
   policy_history.py         # 방침·약관 이전 버전 스냅샷 저장·조회 (P0-4 부속)
+  account_deletion.py       # revoke · 계정 데이터 삭제 · 구버전 토큰 정리 (M3·M4·M6)
 templates/
   login.html                # 로그인
   list.html                 # 목록 메인
@@ -762,6 +799,9 @@ templates/
   terms.html                # 이용약관 (P0-4)
   legal_history_list.html   # 방침·약관 이전 버전 목록 (P0-4 부속)
   settings.html             # 설정
+  error.html                # 목록 화면 오류(재시도) — 리디렉션 루프 방지 (M5)
+  partials/delete_account.html # "서비스 연결 해제 및 내 데이터 삭제" 버튼 (M3)
+legal_history/              # 방침·약관 이전 버전 스냅샷 (배포 이미지 포함, M7)
 docs/legal/
   privacy-policy-draft.md   # 개인정보처리방침 콘텐츠 초안
   terms-of-service-draft.md # 이용약관 콘텐츠 초안
@@ -824,6 +864,9 @@ version.py                  # 앱 버전
 | 원제(originalTitle) 수집 및 표시 | ✅ |
 | 설정 (문서명·워크시트명 변경, 기본 정렬) | ✅ |
 | Firestore 서버 세션 및 refresh_token 자동 세션 복원 | ✅ |
+| 서비스 연결 해제 및 내 데이터 삭제 (revoke 포함) | 🟡 (코드 완료, 배포·시행일 확정 전) |
+| refresh 실패 정리 · 리디렉션 루프 제거 · 구버전 토큰 revoke | 🟡 (코드 완료, 배포 전) |
+| 방침 이전 버전 운영 열람 (`legal_history/`) | 🟡 (코드 완료, 배포 전) |
 | CSRF 및 세션 쿠키 보안 설정 | ✅ |
 | 수정 충돌 방지(optimistic locking) | ✅ |
 | Cloud Run 배포 구성 | ✅ |
