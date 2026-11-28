@@ -267,7 +267,7 @@
   이전 국가, 법률 전문가 최종 검토 등)가 남아 있는 동안에는 실제 서비스로
   공개하지 않는다.
 - 개인정보처리방침·이용약관 변경 시 시행일과 이전 버전을 함께 제공한다.
-  `services/policy_history.py`가 `docs/legal/history/{privacy,terms}/{시행일}.html`에
+  `services/policy_history.py`가 `legal_history/{privacy,terms}/{시행일}.html`에
   스냅샷을 보관하고, `/privacy/history`·`/terms/history`에서 열람할 수 있다.
   콘텐츠를 바꾸기 **전에** `python3 scripts/archive_policy_snapshot.py
   {privacy|terms|both}`로 현재 라이브 화면을 얼려 저장한 뒤 수정한다(수동

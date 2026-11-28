@@ -2,7 +2,14 @@
 
 "개인정보처리방침 변경 시 시행일과 이전 버전을 함께 제공한다"는 요구사항을
 만족하기 위해, 콘텐츠를 바꾸기 **직전**에 현재 라이브 화면을 그대로 얼려
-`docs/legal/history/{privacy,terms}/{effective_date}.html`로 저장한다.
+`legal_history/{privacy,terms}/{effective_date}.html`로 저장한다.
+
+배포 포함 (M7, 2026-11-28)
+    예전 위치 `docs/legal/history/`는 `.gcloudignore`·`.dockerignore`의
+    `docs/` 제외 규칙 때문에 운영 이미지에 들어가지 않아, 라이브의 이전 버전
+    열람이 404였다. 무시 규칙의 예외(`!`) 문법에 기대지 않도록 저장소 루트의
+    `legal_history/`로 옮겼다. `tests/test_policy_history_deploy.py`가 이 경로가
+    두 무시 파일 어디에도 걸리지 않는지 확인한다.
 `/privacy`, `/terms`는 저장된 스냅샷이 있으면 하단에 "이전 버전" 링크를
 보여준다.
 
@@ -20,7 +27,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-HISTORY_ROOT = Path(__file__).resolve().parent.parent / "docs" / "legal" / "history"
+HISTORY_ROOT = Path(__file__).resolve().parent.parent / "legal_history"
 DOC_TYPES = ("privacy", "terms")
 
 # 파일명(=시행일) 허용 문자. 예: 2026-08-20, 2026-08-20_v2

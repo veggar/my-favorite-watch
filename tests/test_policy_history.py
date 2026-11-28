@@ -12,7 +12,7 @@ import app as app_module
 
 @pytest.fixture(autouse=True)
 def _isolated_history_root(tmp_path, monkeypatch):
-    """실제 docs/legal/history/ 를 건드리지 않도록 임시 디렉터리로 바꾼다."""
+    """실제 legal_history/ 를 건드리지 않도록 임시 디렉터리로 바꾼다."""
     monkeypatch.setattr(ph, "HISTORY_ROOT", tmp_path / "history")
 
 
