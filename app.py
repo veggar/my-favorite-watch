@@ -5,7 +5,7 @@ from datetime import timedelta
 from urllib.parse import urlunsplit
 
 import google.auth.transport.requests
-from flask import Flask, jsonify, redirect, request, session, url_for
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from dotenv import load_dotenv
@@ -42,6 +42,7 @@ from services.google_credentials import (  # noqa: E402
     build_credentials as _build_credentials,
     session_payload as _session_payload,
 )
+from services.errors import GoogleConnectionLost  # noqa: E402
 from services.hybrid_session import HybridSessionInterface  # noqa: E402
 from services.session_state import auth_timestamp, is_auth_fresh  # noqa: E402
 from services.user_identity import USER_KEY_VERSION as _USER_KEY_VERSION  # noqa: E402
@@ -183,25 +184,37 @@ def auto_restore_session():
     if not ctx:
         return
     user_key = ctx.get("user_key") or ""
-    if not user_key:
-        # 레거시 문서에 user_key 가 없다. 이메일로 사용자를 추정하지 않고
-        # 재로그인을 요구한다(계정 혼입 방지).
-        logger.info("device session without user_key; re-login required")
-        return
-    if ctx.get("scope_version", 1) < _OAUTH_SCOPE_VERSION:
+    if not user_key or ctx.get("scope_version", 1) < _OAUTH_SCOPE_VERSION:
         # 구버전 OAuth 범위(drive.metadata.readonly 포함)로 발급된 refresh
-        # token 이다. 파괴적으로 삭제하지 않고 자동 복원만 중단해, 사용자가
-        # 새 범위(drive.file)로 1회 재동의하도록 유도한다 (task-2026-08-004 §6.5).
-        logger.info("device session has outdated oauth scope version; re-consent required")
-        return
+        # token 이다(user_key 없는 레거시 문서도 구버전이다). 재동의 **전**인
+        # 지금 revoke(새 범위 토큰이 없을 때만)한 뒤 로컬에서 삭제하고 다시
+        # 로그인하게 한다 (M6). 이메일로 사용자를 추정하지 않는다.
+        from services.account_deletion import RETRY, retire_outdated_device_token
+
+        state = retire_outdated_device_token(device_id, ctx)
+        if state == RETRY:
+            # revoke 일시 실패 → 문서를 남겨 다음 접속에서 다시 시도한다.
+            # 자동 복원은 하지 않고 로그인 필요 라우트가 로그인 화면으로 보낸다.
+            return
+        return _to_login("AUTH_RECONSENT")
 
     try:
         creds = _build_credentials(token=None, refresh_token=ctx["refresh_token"])
         creds.refresh(google.auth.transport.requests.Request())
     except Exception as e:
         # 예외 원문에는 토큰 · 문서 경로가 포함될 수 있어 타입만 남긴다.
-        # (테스트 상태 앱의 7일 만료도 이 경로로 관측된다 → 재로그인 필요)
         logger.warning("Session restore failed at token refresh (%s)", type(e).__name__)
+        from google.auth.exceptions import RefreshError
+        from routes.auth import is_invalid_grant
+
+        if isinstance(e, RefreshError) and is_invalid_grant(e):
+            # M5: 외부 철회·만료로 다시 쓸 수 없는 토큰이다. TTL(90일)까지
+            # 남기지 않고 이 기기 문서를 즉시 지운 뒤 안내와 함께 로그인으로.
+            from services.firestore_session import delete_device_session
+
+            delete_device_session(device_id)
+            logger.info("restore failed with invalid_grant; device session removed")
+            return _to_login("AUTH_REVOKED")
         return
 
     # 이전 계정의 잔여 값이 섞이지 않도록 사용자 관련 키만 비우고 다시 채운다.
@@ -254,10 +267,22 @@ def get_csrf_token() -> str:
     return token
 
 
+# 서비스 연결 해제 및 내 데이터 삭제 확인 문구 (리뷰 §5.4)
+DELETE_ACCOUNT_CONFIRM = (
+    "My Favorite Watch 서버에 저장된 로그인 정보와 시트 연결 정보를 모두 삭제하고 "
+    "Google 계정 연결을 해제합니다. Google 시트에 저장된 작품 기록은 삭제되지 않습니다. "
+    "모든 기기에서 로그아웃됩니다."
+)
+
+
 @app.context_processor
 def inject_globals():
     from version import VERSION
-    return {"csrf_token": get_csrf_token, "app_version": VERSION}
+    return {
+        "csrf_token": get_csrf_token,
+        "app_version": VERSION,
+        "delete_account_confirm": DELETE_ACCOUNT_CONFIRM,
+    }
 
 
 @app.before_request
@@ -280,7 +305,36 @@ def validate_csrf():
         return redirect(request.referrer or url_for("auth.login"))
 
 
+def _wants_json() -> bool:
+    return bool(
+        request.is_json
+        or request.content_type == "application/json"
+        or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+        or request.accept_mimetypes.best == "application/json"
+    )
+
+
+def _to_login(code: str):
+    """로그인 화면(안내 코드 포함)으로 보낸다. JSON 요청에는 401 을 돌려준다."""
+    from routes.auth import AUTH_ERROR_MESSAGES
+
+    if _wants_json():
+        return jsonify({
+            "ok": False,
+            "error": AUTH_ERROR_MESSAGES.get(code, ""),
+            "code": code,
+            "login_url": url_for("auth.login", e=code),
+        }), 401
+    return redirect(url_for("auth.login", e=code))
+
+
 # ── 전역 에러 핸들러 ───────────────────────────────────────────────────────
+@app.errorhandler(GoogleConnectionLost)
+def handle_google_connection_lost(err):
+    """refresh 실패 (M5). 세션의 인증 계층은 이미 비워져 있다."""
+    return _to_login(getattr(err, "code", "AUTH_REVOKED"))
+
+
 @app.errorhandler(Exception)
 def handle_unexpected_error(err):
     if isinstance(err, HTTPException):
@@ -289,9 +343,15 @@ def handle_unexpected_error(err):
     if request.is_json or request.content_type == "application/json":
         return jsonify({"ok": False, "error": "처리 중 오류가 발생했습니다."}), 500
     from flask import flash
-    flash("처리 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.", "error")
     if "credentials" not in session:
+        flash("처리 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.", "error")
         return redirect(url_for("auth.login"))
+    if request.endpoint == "main.index":
+        # 목록 화면 자체가 실패했는데 목록 화면으로 되돌리면 같은 오류가
+        # 반복되어 리디렉션 루프가 된다(M5). 재시도 버튼이 있는 오류 화면을
+        # 직접 보여준다 (PRD §17 "목록 로드 실패: 오류 배너 + 재시도 버튼").
+        return render_template("error.html"), 500
+    flash("처리 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.", "error")
     return redirect(url_for("main.index"))
 
 

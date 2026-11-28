@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  {% include 'partials/head_meta.html' %}
+  <title>오류 — My Favorite Watch</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="settings-page">
+{% include 'partials/boot_loading.html' %}
+  {# 목록 화면 자체가 실패했을 때 목록으로 되돌리면 리디렉션 루프가 된다(M5).
+     재시도·로그인 버튼이 있는 정적 화면을 직접 보여준다. #}
+  <main class="settings-container">
+    <div class="alert alert-error">목록을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.</div>
+    <a href="{{ url_for('main.index') }}" class="btn btn-primary btn-full">다시 시도</a>
+    <a href="{{ url_for('auth.login') }}" class="btn btn-secondary btn-full" style="margin-top:8px;">로그인 화면으로</a>
+  </main>
+</body>
+</html>

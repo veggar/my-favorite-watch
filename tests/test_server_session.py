@@ -27,6 +27,7 @@ import pytest
 from tests.fake_firestore import FakeFirestoreClient
 
 import services.server_session as server_session
+import services.firestore_session as firestore_session
 from services.hybrid_session import SERVER_SIDE_KEYS, SESSION_ID_KEY
 from app import app
 
@@ -47,6 +48,9 @@ SAMPLE_PAYLOAD = {
 def fake_db(monkeypatch):
     db = FakeFirestoreClient()
     monkeypatch.setattr(server_session, "_db", db)
+    # 기기 세션(device_sessions)도 같은 대역을 쓴다. O1 이후 새 서버 세션
+    # 문서는 살아 있는 기기 세션이 있을 때만 만들어진다.
+    monkeypatch.setattr(firestore_session, "_db", db)
     return db
 
 
@@ -66,6 +70,10 @@ def _decode_cookie(client) -> dict:
 
 
 def _login(client, payload=None):
+    # 실제 로그인 콜백이 남기는 기기 세션 문서(O1 생성 조건)를 대신 만든다.
+    firestore_session.save_device_session(
+        "device-abc", (payload or SAMPLE_PAYLOAD)["user_key"], "refresh-seed"
+    )
     with client.session_transaction() as sess:
         sess["device_id"] = "device-abc"
         sess["_csrf_token"] = "csrf-test-token"

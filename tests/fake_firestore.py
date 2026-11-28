@@ -2,9 +2,20 @@
 
 실제 Firestore 를 붙이지 않고 `services.firestore_session` 의 문서 구조와
 삭제 필드 동작을 검증하기 위한 최소 구현이다. 지원 범위는 이 저장소가
-실제로 사용하는 호출(`document/get/set/delete`, `where/limit/stream`)로
-한정한다.
+실제로 사용하는 호출(`document/get/set/create/update/delete`,
+`where/limit/stream`)로 한정한다.
+
+`update()` 는 실제 Firestore 처럼 문서가 없으면 `NotFound` 를 던진다
+(존재 전제 쓰기, O1). `create()` 는 이미 있으면 `AlreadyExists` 를 던진다.
+삭제 필드는 이 모듈의 `DELETE_FIELD` 와 실제 `google.cloud.firestore.DELETE_FIELD`
+를 모두 인식한다.
 """
+from google.api_core.exceptions import AlreadyExists, NotFound
+
+try:  # 실제 sentinel 도 인식해 서비스 코드가 실제 값을 넘겨도 동작하게 한다.
+    from google.cloud.firestore import DELETE_FIELD as _REAL_DELETE_FIELD
+except Exception:  # pragma: no cover - 패키지가 없을 때
+    _REAL_DELETE_FIELD = object()
 
 
 class _DeleteSentinel:
@@ -43,7 +54,7 @@ class FakeDocumentRef:
     def set(self, payload: dict, merge: bool = False):
         current = dict(self._store.get(self.id) or {}) if merge else {}
         for key, value in payload.items():
-            if value is DELETE_FIELD:
+            if value is DELETE_FIELD or value is _REAL_DELETE_FIELD:
                 current.pop(key, None)
             else:
                 current[key] = value
@@ -51,8 +62,13 @@ class FakeDocumentRef:
 
     def update(self, payload: dict):
         if self.id not in self._store:
-            raise KeyError(self.id)
+            raise NotFound(f"document not found: {self.id}")
         self.set(payload, merge=True)
+
+    def create(self, payload: dict):
+        if self.id in self._store:
+            raise AlreadyExists(f"document already exists: {self.id}")
+        self.set(payload)
 
     def delete(self):
         self._store.pop(self.id, None)

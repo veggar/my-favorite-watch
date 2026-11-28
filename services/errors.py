@@ -15,6 +15,22 @@ logger = logging.getLogger(__name__)
 
 GENERIC_MESSAGE = "처리 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요."
 
+
+class GoogleConnectionLost(Exception):
+    """저장된 refresh token 으로 access token 을 다시 받지 못했다 (M5).
+
+    `invalid_grant`(사용자가 Google 계정에서 연결을 끊었거나 토큰이 만료·
+    폐기됨)이면 해당 기기 세션 문서는 이미 삭제된 상태로 던져진다.
+    전역 핸들러(`app.py`)가 로그인 화면(또는 JSON 401)으로 보낸다. 일반
+    `except Exception` 블록이 삼키지 않도록 `friendly_error()` 가 다시 던진다.
+
+    `code` 는 로그인 화면의 안내 코드(`routes.auth.AUTH_ERROR_MESSAGES`)다.
+    """
+
+    def __init__(self, code: str = "AUTH_REVOKED"):
+        super().__init__(code)
+        self.code = code
+
 # HTTP 상태 코드 → 사용자 안내 문구
 _STATUS_MESSAGES = {
     400: "요청 형식이 올바르지 않습니다.",
@@ -65,6 +81,10 @@ def friendly_error(exc: Exception, prefix: str = "", *,
     Returns:
         예외 원문이 포함되지 않은 사용자용 메시지
     """
+    if isinstance(exc, GoogleConnectionLost):
+        # 화면 오류 문구로 바꾸면 사용자는 같은 화면에서 계속 실패한다.
+        # 전역 핸들러가 로그인 화면으로 보내도록 그대로 올린다.
+        raise exc
     (log or logger).exception("%s 실패 (%s)", context or prefix or "작업", type(exc).__name__)
 
     detail = _STATUS_MESSAGES.get(http_status(exc) or 0, GENERIC_MESSAGE)
