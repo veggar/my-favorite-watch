@@ -13,6 +13,14 @@
       <h1 class="login-title">My Favorite Watch</h1>
       <p class="login-subtitle">나의 영상 작품 기록 관리</p>
     </div>
+    {% if notice %}
+    <div class="alert {{ 'alert-error' if notice_is_partial else 'alert-success' }}" role="status">
+      {{ notice }}
+      {% if google_connections_url %}
+      <div class="settings-meta"><a href="{{ google_connections_url }}" target="_blank" rel="noopener noreferrer">Google 계정 연결 관리 열기</a></div>
+      {% endif %}
+    </div>
+    {% endif %}
     {% if error %}
     <div class="alert alert-error">
       {{ error }}

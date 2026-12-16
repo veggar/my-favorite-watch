@@ -1,0 +1,17 @@
+{# 서비스 연결 해제 및 내 데이터 삭제 (M3 · M4, 리뷰 §5.4).
+   확인 문구는 inject_globals 의 delete_account_confirm 하나로 관리한다. #}
+<section class="settings-section">
+  <h2 class="section-title">서비스 연결 해제</h2>
+  <form method="post" action="{{ url_for('auth.delete_account') }}"
+        data-confirm-title="서비스 연결 해제 및 내 데이터 삭제"
+        data-confirm="{{ delete_account_confirm }}"
+        data-confirm-label="삭제하고 연결 해제"
+        data-confirm-variant="danger">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn btn-danger btn-full">서비스 연결 해제 및 내 데이터 삭제</button>
+  </form>
+  <p class="settings-meta" style="margin-top:8px;">
+    서버에 저장된 로그인 정보와 시트 연결 정보를 삭제하고 Google 계정 연결을 해제합니다.
+    Google 시트의 작품 기록은 삭제되지 않습니다.
+  </p>
+</section>

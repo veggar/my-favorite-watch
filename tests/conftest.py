@@ -45,3 +45,46 @@ TEST_ENV = {
 
 for _key, _value in TEST_ENV.items():
     os.environ[_key] = _value
+
+
+# ── 실제 Google revoke 호출 차단 ───────────────────────────────────────────
+# services.account_deletion 은 `_http_post` 한 곳으로만 revoke 를 보낸다.
+# 모든 테스트에서 이 지점을 가로채 실제 Google 엔드포인트로 요청이 나가지
+# 않게 한다. 기본 응답은 200 이다.
+#
+#   revoke_calls.tokens            → 보낸 토큰 목록
+#   revoke_calls.respond(fn)       → fn(token) 이 상태 코드(int)를 돌려주거나
+#                                    예외를 던지게 해 응답을 바꾼다
+import pytest  # noqa: E402
+
+
+class _FakeRevokeResponse:
+    def __init__(self, status_code):
+        self.status_code = status_code
+
+
+class RevokeRecorder:
+    def __init__(self):
+        self.tokens: list = []
+        self._fn = lambda token: 200
+
+    def respond(self, fn):
+        self._fn = fn
+
+    def post(self, url, data=None, headers=None, timeout=None):
+        from services import account_deletion
+
+        assert url == account_deletion.REVOKE_URL
+        token = (data or {}).get("token")
+        self.tokens.append(token)
+        return _FakeRevokeResponse(self._fn(token))
+
+
+@pytest.fixture(autouse=True)
+def revoke_calls(monkeypatch):
+    from services import account_deletion
+
+    recorder = RevokeRecorder()
+    monkeypatch.setattr(account_deletion, "_http_post", recorder.post)
+    monkeypatch.setattr(account_deletion, "_sleep", lambda seconds: None)
+    return recorder

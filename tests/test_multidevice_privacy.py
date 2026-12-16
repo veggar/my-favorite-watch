@@ -60,7 +60,7 @@ def assert_no_pii(document: dict):
 def test_two_devices_share_one_user_key_and_sheet(db):
     fs.save_device_session("device-a", USER_A, "refresh-a")
     fs.save_device_session("device-b", USER_A, "refresh-b")
-    fs.save_user_sheet(USER_A, "sheet-1", "내 시트", "작품목록")
+    fs.save_user_sheet(USER_A, "sheet-1", "내 시트", "작품목록", allow_create=True)
 
     a = fs.get_device_session("device-a")
     b = fs.get_device_session("device-b")
@@ -120,19 +120,19 @@ def test_device_session_stores_no_personal_data(db):
 
 
 def test_user_document_stores_no_personal_data(db):
-    fs.save_user_sheet(USER_A, "sheet-1", "내 시트", "작품목록")
+    fs.save_user_sheet(USER_A, "sheet-1", "내 시트", "작품목록", allow_create=True)
     assert_no_pii(fs.get_user_config(USER_A))
 
 
 def test_user_sheet_is_not_overwritten_with_empty_values(db, app_ctx):
     """재로그인 직후 세션이 비어 있어도 기존 연결을 지우면 안 된다."""
-    fs.save_user_sheet(USER_A, "sheet-1", "내 시트", "작품목록")
+    fs.save_user_sheet(USER_A, "sheet-1", "내 시트", "작품목록", allow_create=True)
     fs.update_sheet_from_session(USER_A)  # 세션에 sheet_id 없음
     assert fs.get_user_config(USER_A)["sheet_id"] == "sheet-1"
 
 
 def test_disconnect_clears_stored_sheet(db):
-    fs.save_user_sheet(USER_A, "sheet-1", "내 시트", "작품목록")
+    fs.save_user_sheet(USER_A, "sheet-1", "내 시트", "작품목록", allow_create=True)
     fs.clear_user_sheet(USER_A)
     assert fs.get_user_config(USER_A)["sheet_id"] == ""
 
@@ -342,7 +342,7 @@ def test_successful_login_stores_device_session_without_pii(client, monkeypatch,
 
 
 def test_saved_sheet_is_restored_on_relogin(client, monkeypatch, db):
-    fs.save_user_sheet(USER_A, "sheet-a", "A 시트", "작품목록")
+    fs.save_user_sheet(USER_A, "sheet-a", "A 시트", "작품목록", allow_create=True)
 
     resp = _login(client, monkeypatch, USER_A, EMAIL_A)
 
@@ -353,7 +353,7 @@ def test_saved_sheet_is_restored_on_relogin(client, monkeypatch, db):
 
 
 def test_account_switch_on_same_browser_isolates_sheets(client, monkeypatch, db):
-    fs.save_user_sheet(USER_A, "sheet-a", "A 시트", "작품목록")
+    fs.save_user_sheet(USER_A, "sheet-a", "A 시트", "작품목록", allow_create=True)
     _login(client, monkeypatch, USER_A, EMAIL_A)
 
     resp = _login(client, monkeypatch, USER_B, EMAIL_B, refresh_token="refresh-b")

@@ -17,11 +17,15 @@ from flask import (
 )
 from google_auth_oauthlib.flow import Flow
 import google.auth.transport.requests
+from google.auth.exceptions import RefreshError
 
+from services import account_deletion
+from services.errors import GoogleConnectionLost
 from services.firestore_session import (
     apply_sheet_to_session,
     delete_all_device_sessions,
     delete_device_session,
+    delete_legacy_document,
     get_device_session,
     get_refresh_token,
     get_user_config,
@@ -40,6 +44,7 @@ from services.google_credentials import (
     session_payload,
 )
 from services import server_session
+from services.hybrid_session import mark_new_login
 from services.color_world_link import app_playtest_url_from_env
 from services.session_state import auth_timestamp, new_device_id
 from services.user_identity import (
@@ -75,7 +80,51 @@ AUTH_ERROR_MESSAGES = {
         "브라우저 쿠키가 전달되지 않아 로그인을 완료할 수 없습니다. "
         "쿠키 차단 설정을 확인하거나 다른 브라우저에서 시도해주세요."
     ),
+    # M5: refresh 가 invalid_grant 로 실패 (Google 계정에서 연결 해제·토큰 폐기)
+    "AUTH_REVOKED": "Google 연결이 해제되었습니다. 다시 로그인해 주세요.",
+    # M5: 그 밖의 refresh 실패 (기기 세션은 지우지 않음)
+    "AUTH_REFRESH": "Google 인증을 갱신하지 못했습니다. 다시 로그인해 주세요.",
+    # M6: 구버전 권한 범위 토큰 정리 후 재동의 요청
+    "AUTH_RECONSENT": "Google 권한 범위가 바뀌어 한 번 더 로그인이 필요합니다. 다시 로그인해 주세요.",
 }
+
+
+def is_invalid_grant(exc: Exception) -> bool:
+    """google-auth RefreshError 가 `invalid_grant` 인지 판별한다.
+
+    google-auth 는 `RefreshError("invalid_grant: <설명>", {"error": "invalid_grant", ...})`
+    형태로 던진다. 메시지 원문은 로그에 남기지 않는다.
+    """
+    for arg in getattr(exc, "args", ()):
+        if isinstance(arg, dict) and arg.get("error") == "invalid_grant":
+            return True
+        if isinstance(arg, str) and arg.startswith("invalid_grant"):
+            return True
+    return False
+
+
+def drop_auth_layer() -> None:
+    """세션에서 인증 계층(access token · 표시 정보 · 인증 시각)만 제거한다."""
+    for key in ("credentials", "user", "auth_at"):
+        session.pop(key, None)
+
+
+def handle_refresh_failure(exc: Exception, device_id: str | None) -> str:
+    """refresh 실패 공통 처리 (M5). 로그인 화면 안내 코드를 돌려준다.
+
+    `invalid_grant` 면 그 기기의 refresh token 은 다시 쓸 수 없으므로
+    `device_sessions/{device_id}`(와 같은 ID 의 레거시 문서)를 즉시 삭제한다.
+    다른 기기 문서와 `users/{user_key}` 는 그대로 둔다(재로그인 시 복원용).
+    revoke 는 호출하지 않는다 — 이미 무효인 토큰이고, revoke 는 같은 계정의
+    다른 기기까지 끊는다.
+    """
+    drop_auth_layer()
+    if is_invalid_grant(exc):
+        delete_device_session(device_id)
+        logger.info("refresh failed with invalid_grant; device session removed")
+        return "AUTH_REVOKED"
+    logger.warning("token refresh failed (%s)", type(exc).__name__)
+    return "AUTH_REFRESH"
 
 
 def canonical_host() -> str:
@@ -131,10 +180,18 @@ def _auth_failed(code: str):
 def login():
     code = request.args.get("e", "")
     message = AUTH_ERROR_MESSAGES.get(code)
+    notice_key = request.args.get("n", "")
+    notice = account_deletion.NOTICE_MESSAGES.get(notice_key)
     return render_template(
         "login.html",
         error=message,
         error_code=code if message else "",
+        notice=notice,
+        notice_is_partial=notice_key == "DELETE_PARTIAL",
+        google_connections_url=(
+            account_deletion.GOOGLE_CONNECTIONS_URL
+            if notice_key == "DELETE_REVOKE_UNKNOWN" else ""
+        ),
         external_test_url=app_playtest_url_from_env(),
     )
 
@@ -228,6 +285,9 @@ def auth_callback():
 
     # 계정 전환 시 이전 계정의 시트·설정이 남지 않도록 세션을 비우고 시작한다.
     session.clear()
+    # 명시적 로그인이다. 이 요청만 서버 세션 문서를 새로 만들 수 있고,
+    # 세션 ID 도 새로 발급된다 (O1, 세션 고정 방지).
+    mark_new_login()
     # permanent 를 지정하지 않으면 브라우저 종료 시 사라지는 세션 쿠키가 되어
     # PERMANENT_SESSION_LIFETIME 이 적용되지 않는다.
     session.permanent = True
@@ -265,6 +325,11 @@ def auth_callback():
         # 남아 자동 복원되지 않도록 먼저 제거한다(조치안 7.3).
         logger.info("device session replaced due to account switch")
         delete_device_session(device_id)
+
+    # 이 기기의 레거시 문서(구버전 범위 refresh token 보유 가능)는 새 토큰이
+    # 발급된 지금 로컬에서만 지운다. 새 토큰 발급 **뒤**의 revoke 는 프로젝트
+    # 전체 grant 를 철회해 방금 받은 토큰까지 무효화하므로 하지 않는다 (M6).
+    delete_legacy_document(device_id)
 
     if credentials.refresh_token:
         # 새 refresh token 은 현재 SCOPES(v2: drive.file)로 발급된 것이므로
@@ -322,11 +387,49 @@ def logout_all():
     return resp
 
 
+@auth_bp.route("/account/delete", methods=["POST"])
+def delete_account():
+    """서비스 연결 해제 및 내 데이터 삭제 (M3 · M4).
+
+    - Google 에 접근 권한 철회(revoke)를 먼저 요청한다. 일시 오류(RETRY)면
+      아무것도 지우지 않고 설정 화면으로 돌아가 다시 시도하게 한다.
+    - 서버 저장 데이터(레거시 세션 · 기기 세션 · 서버 세션 · 사용자 설정)를
+      지우고 재조회로 0건을 확인한다. 같은 계정의 다른 기기도 로그아웃된다.
+    - 이용자 Google Sheet 의 작품 기록은 건드리지 않는다.
+    - 레거시 이메일 문서는 이번 로그인에서 검증된 이메일과 정확히 일치할
+      때만 지운다(자동 복원 세션에는 이메일이 없어 SKIPPED).
+    """
+    if not _is_authenticated():
+        return redirect(url_for("auth.login"))
+    user_key = session.get("user_key")
+    creds_data = session.get("credentials") or {}
+    verified_email = (session.get("user") or {}).get("email", "")
+    result = account_deletion.delete_account(
+        user_key,
+        device_id=session.get("device_id", ""),
+        access_token=creds_data.get("token"),
+        verified_email=verified_email,
+    )
+    if result["aborted"]:
+        flash(account_deletion.ABORTED_MESSAGE, "error")
+        return redirect(request.referrer or url_for("settings.settings"))
+
+    session.clear()
+    resp = make_response(
+        redirect(url_for("auth.login", n=account_deletion.notice_code(result)))
+    )
+    resp.delete_cookie(LEGACY_DEVICE_COOKIE)
+    return resp
+
+
 def get_credentials():
     """세션의 access token 으로 Credentials 를 재구성하고 만료 시 갱신한다.
 
     refresh_token 은 세션이 아니라 Firestore 에 있으므로, 갱신이 실제로
     필요한 시점에만 device_id 로 조회한다(요청마다 조회하지 않는다).
+
+    refresh 가 실패하면 `GoogleConnectionLost` 를 던진다(M5). 전역 핸들러가
+    로그인 화면(JSON 요청은 401)으로 보낸다.
     """
     creds_data = session.get("credentials")
     if not creds_data:
@@ -345,7 +448,12 @@ def get_credentials():
         return creds
 
     creds = credentials_from_session(creds_data, refresh_token)
-    creds.refresh(google.auth.transport.requests.Request())
+    try:
+        creds.refresh(google.auth.transport.requests.Request())
+    except RefreshError as e:
+        # M5: 전역 핸들러가 main.index 로 되돌리면 같은 예외가 반복되어
+        # 리디렉션 루프가 된다. 인증 계층을 비우고 로그인 화면으로 보낸다.
+        raise GoogleConnectionLost(handle_refresh_failure(e, device_id)) from None
     session["credentials"] = session_payload(creds)
     # 저장된 refresh token 으로 재발급했으므로 단기 계층도 신선해진다.
     session["auth_at"] = auth_timestamp()
