@@ -123,7 +123,7 @@ def test_separate_clients_get_separate_device_ids(monkeypatch, db):
 
 
 def test_account_switch_keeps_device_but_replaces_user(client, monkeypatch, db):
-    fs.save_user_sheet(USER_A, "sheet-a", "A 시트", "작품목록")
+    fs.save_user_sheet(USER_A, "sheet-a", "A 시트", "작품목록", allow_create=True)
     _login(client, monkeypatch, USER_A, EMAIL_A)
     with client.session_transaction() as sess:
         device = sess["device_id"]
@@ -148,7 +148,7 @@ def _expire_auth(client):
 
 def test_stale_auth_drops_credentials_but_keeps_device_layer(client, monkeypatch, db):
     """만료 시 access token 계층만 사라지고 기기·사용자 식별은 남아야 한다."""
-    fs.save_user_sheet(USER_A, "sheet-a", "A 시트", "작품목록")
+    fs.save_user_sheet(USER_A, "sheet-a", "A 시트", "작품목록", allow_create=True)
     _login(client, monkeypatch)
     _expire_auth(client)
 
@@ -166,7 +166,7 @@ def test_stale_auth_drops_credentials_but_keeps_device_layer(client, monkeypatch
 
 def test_stale_auth_is_restored_from_stored_refresh_token(client, monkeypatch, db):
     """폐기 후 같은 요청에서 Firestore refresh_token 으로 재구성된다."""
-    fs.save_user_sheet(USER_A, "sheet-a", "A 시트", "작품목록")
+    fs.save_user_sheet(USER_A, "sheet-a", "A 시트", "작품목록", allow_create=True)
     _login(client, monkeypatch)
     with client.session_transaction() as sess:
         old_auth_at = sess["auth_at"]

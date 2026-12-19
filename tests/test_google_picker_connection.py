@@ -288,8 +288,13 @@ def test_missing_scope_version_is_treated_as_outdated(db):
     assert fs.restore_device_context("device-legacy")["scope_version"] == 1
 
 
-def test_outdated_scope_version_blocks_auto_restore(client, db, monkeypatch):
-    """구버전 refresh token 은 자동 복원되지 않고 재동의 경로로 남는다."""
+def test_outdated_scope_version_blocks_auto_restore(client, db, monkeypatch, revoke_calls):
+    """구버전 refresh token 은 자동 복원되지 않는다.
+
+    M6(2026-11-28)부터는 재동의 **전**에 revoke 한 뒤 로컬에서 삭제한다.
+    (예전에는 문서를 보존했다 — OAuth 정책 "이전 범위 토큰은 가능한 한 빨리
+    revoke" 위반이라 바꿨다.)
+    """
     fs.save_device_session("device-old", USER_A, "refresh-old", scope_version=1)
     with client.session_transaction() as sess:
         sess["device_id"] = "device-old"
@@ -301,17 +306,18 @@ def test_outdated_scope_version_blocks_auto_restore(client, db, monkeypatch):
         raise AssertionError("구버전 토큰으로 갱신을 시도하면 안 된다")
 
     monkeypatch.setattr(app_module, "_build_credentials", _no_refresh)
-    client.get("/settings")
+    resp = client.get("/settings")
 
     assert called["refresh"] is False
+    assert "e=AUTH_RECONSENT" in resp.headers["Location"]
     with client.session_transaction() as sess:
         assert "credentials" not in sess
-        # refresh token 문서는 파괴하지 않는다 (재동의 후 갱신)
-    assert "device-old" in db.docs(fs.DEVICE_SESSIONS_COLLECTION)
+    assert revoke_calls.tokens == ["refresh-old"]
+    assert "device-old" not in db.docs(fs.DEVICE_SESSIONS_COLLECTION)
 
 
 def test_current_scope_version_allows_auto_restore(client, db, monkeypatch):
-    fs.save_user_sheet(USER_A, "sheet-a", "A 시트", "작품목록")
+    fs.save_user_sheet(USER_A, "sheet-a", "A 시트", "작품목록", allow_create=True)
     fs.save_device_session("device-new", USER_A, "refresh-new")
     with client.session_transaction() as sess:
         sess["device_id"] = "device-new"
